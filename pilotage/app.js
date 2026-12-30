@@ -1,0 +1,168 @@
+import {API,KEY} from './config.js';
+const $=id=>document.getElementById(id);
+const fmt=new Intl.NumberFormat('fr-FR');
+const date=v=>new Date(v.length===10?v+'T12:00:00':v).toLocaleDateString('fr-FR',{timeZone:'Europe/Paris'});
+const localTime=v=>new Date(v).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
+const toNum=v=>Number.isFinite(Number(v))?Number(v):0;
+let session=null,data=null,days=30,filter='all',busy=false,epoch=0;
+function error(el,msg){el.hidden=!msg;el.textContent=msg||'';}
+async function req(path,body,token,method='POST'){
+ const headers={apikey:KEY,'Content-Type':'application/json'};if(token)headers.Authorization='Bearer '+token;
+ const r=await fetch(API+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)});
+ let obj=null;try{obj=await r.json()}catch{}
+ if(!r.ok){const e=new Error('Connexion impossible');e.status=r.status;throw e;}return obj;
+}
+const SESSION_KEY='anjeli-pilotage-tab-refresh-v1';
+let refreshToken=null,rememberSession=false;
+function forgetSession(){refreshToken=null;try{sessionStorage.removeItem(SESSION_KEY)}catch{}}
+function saveSession(token){refreshToken=token;try{if(rememberSession)sessionStorage.setItem(SESSION_KEY,token);else sessionStorage.removeItem(SESSION_KEY)}catch{}}
+async function sessionRequest(action,body={},token){
+ if(action==='logout'){try{if(token)await req('/auth/v1/logout?scope=local',{},token);}finally{forgetSession()}return {}}
+ const login=action==='login';
+ if(login){forgetSession();rememberSession=body.remember===true;}
+ else if(!refreshToken){try{refreshToken=sessionStorage.getItem(SESSION_KEY);rememberSession=!!refreshToken}catch{}}
+ if(!login&&!refreshToken){const e=new Error('Session absente');e.status=401;throw e}
+ let s;
+ try{s=await req('/auth/v1/token?grant_type='+(login?'password':'refresh_token'),login?{email:body.email,password:body.password}:{refresh_token:refreshToken});}
+ catch(e){if([400,401,403].includes(e.status))forgetSession();throw e}
+ if(!s?.access_token||!s?.refresh_token)throw new Error('Session invalide');
+ saveSession(s.refresh_token);
+ try{
+  const dashboard=await req('/rest/v1/rpc/anjeli_owner_dashboard_v1',{},s.access_token);
+  return {access_token:s.access_token,expires_at:s.expires_at||Math.floor(Date.now()/1000)+(s.expires_in||3600),dashboard};
+ }catch(e){if([400,401,403].includes(e.status)){try{await req('/auth/v1/logout?scope=local',{},s.access_token)}catch{}forgetSession();e.status=403}throw e}
+}
+function applySession(s){
+ session={access_token:s.access_token,expires_at:s.expires_at};render(s.dashboard);
+ $('login').hidden=true;$('dashboard').hidden=false;$('logout').hidden=false;document.body.classList.remove('locked');
+ $('password').value='';void loadApple(session,epoch);if(activeTab==='users')void loadUsers();
+}
+async function load(s){return req('/rest/v1/rpc/anjeli_owner_dashboard_v1',{},s.access_token);}
+function showLogin(msg=''){forgetSession();resetUsers();activateTab('overview',false);document.body.classList.add('locked');epoch++;resetApple();session=null;data=null;busy=false;$('dashboard').hidden=true;$('logout').hidden=true;$('login').hidden=false;$('password').value='';error($('loginError'),msg);$('messages').replaceChildren();$('chart').replaceChildren();$('kinds').replaceChildren();for(const id of ['accounts','new_30d','active_30d','feedback_count','confirmed','garages','vehicles','documents','entries','files','bytes','obd_users','obd_votes','periodReg','periodFeedback','periodObd','firstDay','lastDay'])$(id).textContent='—';$('updated').textContent='Connexion aux données…';}
+function size(b){b=toNum(b);return b>=1e9?fmt.format(Math.round(b/1e7)/100)+' Go':fmt.format(Math.round(b/1e4)/100)+' Mo'}
+function elem(tag,cls,txt){let e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;}
+function render(d){
+ if(!d||!Array.isArray(d.trend)||!Array.isArray(d.feedback))throw new Error('Réponse non valide');
+ data=d;for(const id of ['accounts','new_30d','active_30d','feedback_count','garages','vehicles','documents','entries','files','obd_users','obd_votes'])$(id).textContent=fmt.format(toNum(d[id]));
+ $('confirmed').textContent=fmt.format(toNum(d.confirmed))+' adresses confirmées';$('bytes').textContent=size(d.bytes);
+ $('updated').textContent='Actualisé le '+localTime(d.generated_at);error($('dashError'),'');
+ const labels={document:'Documents',intervention:'Interventions',reminder:'Échéances',trip:'Trajets',fuel:'Carburant',expense:'Dépenses'};
+ $('kinds').replaceChildren();for(const k of d.entry_kinds||[]){const row=elem('div','break-row');row.append(elem('span','',labels[k.kind]||k.kind));const track=elem('div','track'),bar=elem('i');bar.style.width=Math.max(0,Math.min(100,toNum(k.count)/Math.max(1,toNum(d.entries))*100))+'%';track.append(bar);row.append(track,elem('strong','',fmt.format(toNum(k.count))));$('kinds').append(row);}
+ renderChart();renderMessages();
+}
+function renderChart(){
+ if(!data)return;const t=data.trend.slice(-days),max=Math.max(1,...t.map(x=>toNum(x.registrations)+toNum(x.feedback)+toNum(x.obd)));
+ for(const [id,k] of [['periodReg','registrations'],['periodFeedback','feedback'],['periodObd','obd']])$(id).textContent=fmt.format(t.reduce((sum,x)=>sum+toNum(x[k]),0));
+ $('chart').replaceChildren();for(const x of t){const button=elem('button','bar');button.type='button';const label=date(x.date)+' · '+toNum(x.registrations)+' inscription(s), '+toNum(x.feedback)+' retour(s), '+toNum(x.obd)+' vote(s) OBD';button.title=label;button.setAttribute('aria-label',label);button.addEventListener('click',()=>$('chartInfo').textContent=label);for(const [k,c] of [['registrations','aqua-dot'],['feedback','gold-dot'],['obd','purple-dot']]){const i=elem('i',c);i.style.height=100*toNum(x[k])/max+'%';button.append(i);}$('chart').append(button);}
+ $('firstDay').textContent=t.length?date(t[0].date):'—';$('lastDay').textContent=t.length?date(t.at(-1).date):'—';$('chartInfo').textContent='Sélectionne un jour pour le détail.';
+}
+function renderMessages(){
+ if(!data)return;$('messages').replaceChildren();const list=data.feedback.filter(m=>filter==='all'||(filter==='obd'?m.obd:!m.obd));if(!list.length){$('messages').append(elem('div','empty','Aucun message dans cette catégorie.'));return;}
+ for(const m of list){const card=elem('article','message');const meta=elem('div','message-meta');meta.append(elem('span','message-kind',m.obd?'Intérêt OBD':m.kind||'Retour'),elem('span','',localTime(m.date)));card.append(meta,elem('p','',m.message||'Sans message'));const foot=elem('p','hint',[m.screen,m.version].filter(Boolean).join(' · '));card.append(foot);$('messages').append(card);}
+}
+$('loginForm').addEventListener('submit',async e=>{
+ e.preventDefault();const button=$('signIn');button.disabled=true;error($('loginError'),'');
+ try{applySession(await sessionRequest('login',{email:$('email').value.trim(),password:$('password').value,remember:$('remember').checked}));}
+ catch(e){showLogin(e.status===403?'Ce compte n’a pas accès au pilotage administrateur.':e.status===400||e.status===401?'Identifiants incorrects ou adresse non confirmée.':'Connexion indisponible. Réessaie dans un instant.');}
+ finally{button.disabled=false;}
+});
+async function refresh(){
+ if(!session||busy)return;busy=true;const e=epoch;$('refresh').disabled=true;$('logout').disabled=true;
+ try{
+  let d;if(session.expires_at*1000<Date.now()+30000){const s=await sessionRequest('refresh');if(e!==epoch)return;applySession(s);return;}
+  try{d=await load(session)}catch(err){if(err.status!==401)throw err;const s=await sessionRequest('refresh');if(e===epoch)applySession(s);return;}
+  if(e!==epoch)return;render(d);void loadApple(session,e);if(activeTab==='users')void loadUsers();
+ }catch(err){if(e!==epoch)return;if([400,401,403].includes(err.status))showLogin('Session expirée. Connecte-toi de nouveau.');else error($('dashError'),'Actualisation impossible. Les chiffres précédents peuvent être périmés.');}
+ finally{if(e===epoch)busy=false;$('refresh').disabled=false;$('logout').disabled=false;}
+}
+$('logout').addEventListener('click',async()=>{
+ if(busy)return;busy=true;$('logout').disabled=true;
+ try{await sessionRequest('logout',{},session?.access_token);}catch{}finally{showLogin();busy=false;$('logout').disabled=false;}
+});
+$('refresh').addEventListener('click',refresh);setInterval(()=>{if(!document.hidden)refresh()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+document.querySelectorAll('[data-days]').forEach(b=>b.addEventListener('click',()=>{days=Number(b.dataset.days);document.querySelectorAll('[data-days]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));renderChart();}));
+document.querySelectorAll('[data-filter]').forEach(b=>b.addEventListener('click',()=>{filter=b.dataset.filter;document.querySelectorAll('[data-filter]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));renderMessages();}));
+$('export').addEventListener('click',()=>{if(!data)return;const columns=['accounts','confirmed','new_30d','active_30d','garages','vehicles','entries','documents','files','bytes','obd_votes','obd_users','feedback_count'];const csv='\ufeffIndicateur;Valeur\n'+columns.map(k=>k+';'+toNum(data[k])).join('\n')+'\nActualisé;'+localTime(data.generated_at);const link=elem('a');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));link.href=url;link.download='anjeli-pilotage-'+data.generated_at.slice(0,10)+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),2000)});
+
+const appleIds=['appleBuild','appleInstalls','appleSessions','appleTesters','appleCrashes','appleFeedback'];
+function resetApple(){for(const id of appleIds)$(id).textContent='—';$('appleStatus').textContent='Connexion…';$('applePeriod').textContent='Les chiffres sont fournis par Apple.';$('appleUpdated').textContent='';$('appleBuilds').replaceChildren();}
+let applePendingEpoch=null;
+const appleNumber=v=>typeof v==='number'?fmt.format(v):'—';
+function renderApple(d){
+ if(!d||!Array.isArray(d.builds))throw new Error('Réponse Apple non valide');
+ const b=d.builds[0],m=b?.metrics;
+ $('appleBuild').textContent=b?[b.version,b.build].filter(Boolean).join(' · '):'—';
+ for(const [id,k] of [['appleInstalls','installs'],['appleSessions','sessions'],['appleCrashes','crashes'],['appleFeedback','feedback']])$(id).textContent=appleNumber(m?.[k]);
+ $('appleTesters').textContent=appleNumber(d.testers);
+ $('appleStatus').textContent='Connecté';
+ $('applePeriod').textContent=m?'Dernière build · du '+date(m.start)+' au '+date(m.end)+(d.testers===null?' · Testeurs non disponibles.':''):'Pas de métriques disponibles pour la dernière build. Les données absentes ne sont pas comptées comme zéro.';
+ $('appleUpdated').textContent='Apple · actualisé le '+localTime(d.generatedAt);
+ $('appleBuilds').replaceChildren();
+ for(const x of d.builds){const row=elem('div','apple-build-row');const left=elem('div');left.append(elem('strong','',[x.version,'Build '+x.build].filter(Boolean).join(' · ')),elem('small','',x.uploaded?date(x.uploaded):'Date inconnue'));const right=elem('div','apple-build-detail');right.append(elem('strong','',x.metrics?appleNumber(x.metrics.installs)+' install.':'—'),elem('small','',x.metrics?appleNumber(x.metrics.sessions)+' sessions':x.expired?'Expirée':x.metricsStatus==='forbidden'?'Accès restreint':'Données non disponibles'));row.append(left,right);$('appleBuilds').append(row);}
+}
+async function loadApple(s,e){
+ if(e!==epoch)return;
+ $('appleStatus').textContent='À reconnecter';
+ $('applePeriod').textContent='La connexion privée à Apple doit être reconfigurée. Consulte App Store Connect pour les chiffres actuels.';
+}
+
+async function restoreSession(){
+ $('signIn').disabled=true;
+ try{applySession(await sessionRequest('refresh'));}catch(e){if(![400,401,403].includes(e.status))error($('loginError'),'Session indisponible. Tu peux te reconnecter.');}
+ finally{$('signIn').disabled=false;}
+}
+let activeTab='overview',userPage=0,userSeq=0,userTimer=null;
+function resetUsers(){
+ userSeq++;clearTimeout(userTimer);userPage=0;$('userSearch').value='';$('userStatus').value='all';
+ $('usersList').replaceChildren();$('userCount').textContent='';$('usersPage').textContent='1';$('usersPrev').disabled=true;$('usersNext').disabled=true;error($('usersError'),'');
+}
+function activateTab(tab,fetchUsers=true){
+ activeTab=tab;document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===tab)));
+ document.querySelectorAll('[data-view]').forEach(el=>el.hidden=el.dataset.view!==tab);
+ if(tab==='users'&&fetchUsers&&session)void loadUsers();
+}
+function renderUsers(result){
+ if(!result||!Array.isArray(result.users)||!Number.isFinite(Number(result.total)))throw new Error('Données indisponibles');
+ const total=toNum(result.total),pages=Math.max(1,Math.ceil(total/25));
+ if(userPage>=pages){userPage=pages-1;void loadUsers();return;}
+ $('userCount').textContent=fmt.format(total)+' compte'+(total===1?'':'s');$('usersPage').textContent=(userPage+1)+' / '+pages;
+ $('usersPrev').disabled=userPage===0;$('usersNext').disabled=userPage+1>=pages;
+ $('usersList').replaceChildren();
+ if(!result.users.length){$('usersList').append(elem('div','empty','Aucun compte correspondant.'));return;}
+ for(const u of result.users){
+  const card=elem('article','user-card'),top=elem('div','user-top'),avatar=elem('span','user-avatar',(u.email||'?').slice(0,1).toUpperCase());
+  const identity=elem('div','user-identity');identity.append(elem('strong','user-email',u.email||'Compte sans e-mail'),elem('span','user-badge '+(u.banned?'blocked':u.confirmed?'confirmed':'pending'),u.banned?'Bloqué':u.confirmed?'E-mail confirmé':'À confirmer'));
+  top.append(avatar,identity);card.append(top);
+  const info=elem('div','user-dates');
+  for(const [label,value] of [['Inscription',u.created_at],['Dernière connexion',u.last_sign_in_at]]){
+   const item=elem('div');item.append(elem('small','',label),elem('span','',value?localTime(value):'Jamais'));info.append(item);
+  }
+  card.append(info);
+  const stats=elem('div','user-statline');
+  for(const [cls,n,label] of [['vehicles',u.vehicles,'véhicule'],['documents',u.documents,'document']]){
+   const x=elem('span','user-chip '+cls,fmt.format(toNum(n))+' '+label+(toNum(n)===1?'':'s'));stats.append(x);
+  }
+  if(u.obd)stats.append(elem('span','user-chip obd-chip','Intéressé OBD'));
+  card.append(stats);$('usersList').append(card);
+ }
+}
+async function loadUsers(){
+ if(!session||activeTab!=='users')return;
+ const seq=++userSeq,e=epoch;error($('usersError'),'');$('userCount').textContent='Chargement…';$('usersList').replaceChildren();$('usersPrev').disabled=true;$('usersNext').disabled=true;
+ try{
+  const result=await req('/rest/v1/rpc/anjeli_owner_users_v1',{p_search:$('userSearch').value.trim(),p_status:$('userStatus').value,p_page:userPage},session.access_token);
+  if(e!==epoch||seq!==userSeq||!session)return;renderUsers(result);
+ }catch(err){
+  if(e!==epoch||seq!==userSeq)return;$('userCount').textContent='';error($('usersError'),'Impossible de charger les comptes. Actualise le tableau de bord.');
+ }
+}
+document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>activateTab(b.dataset.tab)));
+document.querySelectorAll('[data-open-users]').forEach(b=>{
+ const open=()=>{userPage=0;$('userSearch').value='';$('userStatus').value=b.dataset.openUsers;activateTab('users')};
+ b.addEventListener('click',open);b.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open()}});
+});
+$('userSearch').addEventListener('input',()=>{clearTimeout(userTimer);userSeq++;userPage=0;$('usersList').replaceChildren();userTimer=setTimeout(loadUsers,250)});
+$('userStatus').addEventListener('change',()=>{clearTimeout(userTimer);userPage=0;void loadUsers()});
+$('usersPrev').addEventListener('click',()=>{if(userPage>0){userPage--;void loadUsers()}});
+$('usersNext').addEventListener('click',()=>{userPage++;void loadUsers()});
+void restoreSession();
