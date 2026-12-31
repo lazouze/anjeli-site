@@ -35,10 +35,10 @@ async function sessionRequest(action,body={},token){
 function applySession(s){
  session={access_token:s.access_token,expires_at:s.expires_at};render(s.dashboard);
  $('login').hidden=true;$('dashboard').hidden=false;$('logout').hidden=false;document.body.classList.remove('locked');
- $('password').value='';void loadApple(session,epoch);if(activeTab==='users')void loadUsers();
+ $('password').value='';void loadApple(session,epoch);void loadGoogle(session,epoch);if(activeTab==='users')void loadUsers();
 }
 async function load(s){return req('/rest/v1/rpc/anjeli_owner_dashboard_v1',{},s.access_token);}
-function showLogin(msg=''){forgetSession();resetUsers();activateTab('overview',false);document.body.classList.add('locked');epoch++;resetApple();session=null;data=null;busy=false;$('dashboard').hidden=true;$('logout').hidden=true;$('login').hidden=false;$('password').value='';error($('loginError'),msg);$('messages').replaceChildren();$('chart').replaceChildren();$('kinds').replaceChildren();for(const id of ['accounts','new_30d','active_30d','feedback_count','confirmed','garages','vehicles','documents','entries','files','bytes','obd_users','obd_votes','periodReg','periodFeedback','periodObd','firstDay','lastDay'])$(id).textContent='—';$('updated').textContent='Connexion aux données…';}
+function showLogin(msg=''){forgetSession();resetUsers();activateTab('overview',false);document.body.classList.add('locked');epoch++;resetApple();resetGoogle();session=null;data=null;busy=false;$('dashboard').hidden=true;$('logout').hidden=true;$('login').hidden=false;$('password').value='';error($('loginError'),msg);$('messages').replaceChildren();$('chart').replaceChildren();$('kinds').replaceChildren();for(const id of ['accounts','new_30d','active_30d','feedback_count','confirmed','garages','vehicles','documents','entries','files','bytes','obd_users','obd_votes','periodReg','periodFeedback','periodObd','firstDay','lastDay'])$(id).textContent='—';$('updated').textContent='Connexion aux données…';}
 function size(b){b=toNum(b);return b>=1e9?fmt.format(Math.round(b/1e7)/100)+' Go':fmt.format(Math.round(b/1e4)/100)+' Mo'}
 function elem(tag,cls,txt){let e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;}
 function render(d){
@@ -71,7 +71,7 @@ async function refresh(){
  try{
   let d;if(session.expires_at*1000<Date.now()+30000){const s=await sessionRequest('refresh');if(e!==epoch)return;applySession(s);return;}
   try{d=await load(session)}catch(err){if(err.status!==401)throw err;const s=await sessionRequest('refresh');if(e===epoch)applySession(s);return;}
-  if(e!==epoch)return;render(d);void loadApple(session,e);if(activeTab==='users')void loadUsers();
+  if(e!==epoch)return;render(d);void loadApple(session,e);void loadGoogle(session,e);if(activeTab==='users')void loadUsers();
  }catch(err){if(e!==epoch)return;if([400,401,403].includes(err.status))showLogin('Session expirée. Connecte-toi de nouveau.');else error($('dashError'),'Actualisation impossible. Les chiffres précédents peuvent être périmés.');}
  finally{if(e===epoch)busy=false;$('refresh').disabled=false;$('logout').disabled=false;}
 }
@@ -79,7 +79,7 @@ $('logout').addEventListener('click',async()=>{
  if(busy)return;busy=true;$('logout').disabled=true;
  try{await sessionRequest('logout',{},session?.access_token);}catch{}finally{showLogin();busy=false;$('logout').disabled=false;}
 });
-$('refresh').addEventListener('click',refresh);setInterval(()=>{if(!document.hidden)refresh()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+$('refresh').addEventListener('click',()=>{googleLastTry=0;void refresh();});setInterval(()=>{if(!document.hidden)refresh()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
 document.querySelectorAll('[data-days]').forEach(b=>b.addEventListener('click',()=>{days=Number(b.dataset.days);document.querySelectorAll('[data-days]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));renderChart();}));
 document.querySelectorAll('[data-filter]').forEach(b=>b.addEventListener('click',()=>{filter=b.dataset.filter;document.querySelectorAll('[data-filter]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));renderMessages();}));
 $('export').addEventListener('click',()=>{if(!data)return;const columns=['accounts','confirmed','new_30d','active_30d','garages','vehicles','entries','documents','files','bytes','obd_votes','obd_users','feedback_count'];const csv='\ufeffIndicateur;Valeur\n'+columns.map(k=>k+';'+toNum(data[k])).join('\n')+'\nActualisé;'+localTime(data.generated_at);const link=elem('a');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));link.href=url;link.download='anjeli-pilotage-'+data.generated_at.slice(0,10)+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),2000)});
@@ -112,6 +112,47 @@ async function loadApple(s,e){
   $('applePeriod').textContent=d.error==='apple_credentials_missing'?'Le connecteur Supabase est installé. Il attend les identifiants API App Store Connect.':d.error==='administrator_required'?'Accès réservé à l’administrateur.':d.appleStatus===401||d.appleStatus===403?'Apple refuse la clé ou ses autorisations. Consulte App Store Connect.':'Impossible d’actualiser Apple. Les éventuels chiffres précédents peuvent être périmés.';
  }catch{if(e===epoch){$('appleStatus').textContent='Indisponible';$('applePeriod').textContent='Connexion temporairement indisponible. Réessaie avec Actualiser.';}}
  finally{if(applePendingEpoch===e)applePendingEpoch=null}
+}
+
+
+let googlePendingEpoch=null,googleLastTry=0;
+const googleIds=['googleBuild','googleInstalls','googleActive','googleTesters','googleCrash','googleDate'];
+function resetGoogle(){
+ googleLastTry=0;googlePendingEpoch=null;
+ if(!$('googleStatus'))return;
+ for(const id of googleIds)$(id).textContent='—';
+ $('googleStatus').textContent='Connexion…';$('googlePeriod').textContent='Connexion aux statistiques Google Play.';$('googleUpdated').textContent='';$('googleBuilds').replaceChildren();
+}
+function renderGoogle(d){
+ if(!d||!Array.isArray(d.releases))throw new Error('Données Google non valides');
+ $('googleStatus').textContent=d.partial?'Connexion partielle':'Connecté';
+ const latest=d.releases[0],v=d.vitals,t=d.testerVitals,i=d.installs;
+ $('googleBuild').textContent=latest?latest.build:'—';
+ $('googleInstalls').textContent=appleNumber(i?.installs);
+ $('googleActive').textContent=appleNumber(v?.active);
+ $('googleTesters').textContent=appleNumber(t?.active);
+ $('googleCrash').textContent=typeof v?.crashRate==='number'?new Intl.NumberFormat('fr-FR',{style:'percent',maximumFractionDigits:2}).format(v.crashRate):'—';
+ $('googleDate').textContent=v?.date?date(v.date):'—';
+ let details=[];if(i?.date)details.push('Installations : '+date(i.date));else details.push(d.reportsConfigured?'Rapport installations pas encore disponible':'Rapports installations à configurer');
+ if(t?.date)details.push('Testeurs actifs : '+date(t.date));else details.push('Pas de données testeurs');
+ if(!v)details.push('Pas encore de données Android Vitals');
+ details.push('Les données peuvent être différées ; les utilisateurs sont arrondis par Google. Les testeurs actifs ne sont pas le nombre d’inscrits.');
+ $('googlePeriod').textContent=details.join(' · ');
+ $('googleUpdated').textContent='Google Play · consulté le '+localTime(d.generatedAt);
+ $('googleBuilds').replaceChildren();
+ for(const x of d.releases){const row=elem('div','apple-build-row'),left=elem('div'),right=elem('div','apple-build-detail');left.append(elem('strong','',[x.release,'Build '+x.build].filter(Boolean).join(' · ')),elem('small','',x.track||'Piste non précisée'));row.append(left,right);$('googleBuilds').append(row);}
+}
+async function loadGoogle(s,e,force=false){
+ if(!$('googleStatus')||e!==epoch||googlePendingEpoch===e||(!force&&Date.now()-googleLastTry<300000))return;
+ googleLastTry=Date.now();googlePendingEpoch=e;
+ try{
+  const result=await fetch(API+'/functions/v1/pilotage-google',{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+s.access_token,'Content-Type':'application/json'},body:'{}',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(60000)});
+  const d=await result.json();if(e!==epoch||!session)return;
+  if(result.ok){renderGoogle(d);return;}
+  $('googleStatus').textContent=d.error==='google_credentials_missing'?'Clé Google à configurer':'Indisponible';
+  $('googlePeriod').textContent=d.error==='google_credentials_missing'?'Connecteur sécurisé déployé. En attente du compte de service Google Play en lecture seule.':d.error==='administrator_required'?'Accès réservé à l’administrateur.':d.googleStatus===401||d.googleStatus===403?'Google refuse la clé ou ses autorisations.':'Impossible d’actualiser Google Play. Les chiffres précédents peuvent être périmés.';
+ }catch{if(e===epoch){$('googleStatus').textContent='Indisponible';$('googlePeriod').textContent='Connexion temporairement indisponible. Réessaie avec Actualiser.';}}
+ finally{if(googlePendingEpoch===e)googlePendingEpoch=null;}
 }
 
 async function restoreSession(){
