@@ -101,9 +101,17 @@ function renderApple(d){
  for(const x of d.builds){const row=elem('div','apple-build-row');const left=elem('div');left.append(elem('strong','',[x.version,'Build '+x.build].filter(Boolean).join(' · ')),elem('small','',x.uploaded?date(x.uploaded):'Date inconnue'));const right=elem('div','apple-build-detail');right.append(elem('strong','',x.metrics?appleNumber(x.metrics.installs)+' install.':'—'),elem('small','',x.metrics?appleNumber(x.metrics.sessions)+' sessions':x.expired?'Expirée':x.metricsStatus==='forbidden'?'Accès restreint':'Données non disponibles'));row.append(left,right);$('appleBuilds').append(row);}
 }
 async function loadApple(s,e){
- if(e!==epoch)return;
- $('appleStatus').textContent='À reconnecter';
- $('applePeriod').textContent='La connexion privée à Apple doit être reconfigurée. Consulte App Store Connect pour les chiffres actuels.';
+ if(e!==epoch||applePendingEpoch===e)return;
+ applePendingEpoch=e;
+ try{
+  const result=await fetch(API+'/functions/v1/pilotage-apple',{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+s.access_token,'Content-Type':'application/json'},body:'{}',cache:'no-store',signal:AbortSignal.timeout(60000)});
+  const d=await result.json();
+  if(e!==epoch||!session)return;
+  if(result.ok){renderApple(d);return;}
+  $('appleStatus').textContent=d.error==='apple_credentials_missing'?'Clé Apple à configurer':'Indisponible';
+  $('applePeriod').textContent=d.error==='apple_credentials_missing'?'Le connecteur Supabase est installé. Il attend les identifiants API App Store Connect.':d.error==='administrator_required'?'Accès réservé à l’administrateur.':d.appleStatus===401||d.appleStatus===403?'Apple refuse la clé ou ses autorisations. Consulte App Store Connect.':'Impossible d’actualiser Apple. Les éventuels chiffres précédents peuvent être périmés.';
+ }catch{if(e===epoch){$('appleStatus').textContent='Indisponible';$('applePeriod').textContent='Connexion temporairement indisponible. Réessaie avec Actualiser.';}}
+ finally{if(applePendingEpoch===e)applePendingEpoch=null}
 }
 
 async function restoreSession(){
