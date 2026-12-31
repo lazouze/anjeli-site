@@ -125,7 +125,7 @@ function resetGoogle(){
 }
 function renderGoogle(d){
  if(!d||!Array.isArray(d.releases))throw new Error('Données Google non valides');
- $('googleStatus').textContent=d.partial?'Connexion partielle':'Connecté';
+ $('googleStatus').textContent=d.partial?'Données partielles':'Connecté';
  const latest=d.releases[0],v=d.vitals,t=d.testerVitals,i=d.installs;
  $('googleBuild').textContent=latest?latest.build:'—';
  $('googleInstalls').textContent=appleNumber(i?.installs);
@@ -133,10 +133,9 @@ function renderGoogle(d){
  $('googleTesters').textContent=appleNumber(t?.active);
  $('googleCrash').textContent=typeof v?.crashRate==='number'?new Intl.NumberFormat('fr-FR',{style:'percent',maximumFractionDigits:2}).format(v.crashRate):'—';
  $('googleDate').textContent=v?.date?date(v.date):'—';
- let details=[];if(i?.date)details.push('Installations : '+date(i.date));else details.push(d.reportsConfigured?'Rapport installations pas encore disponible':'Rapports installations à configurer');
- if(t?.date)details.push('Testeurs actifs : '+date(t.date));else details.push('Pas de données testeurs');
- if(!v)details.push('Pas encore de données Android Vitals');
- details.push('Les données peuvent être différées ; les utilisateurs sont arrondis par Google. Les testeurs actifs ne sont pas le nombre d’inscrits.');
+ let details=[];if(i?.date)details.push('Installations : '+date(i.date));else details.push(d.reportsConfigured?'Installations non disponibles':'Rapports d’installation à configurer');
+ if(v?.date)details.push('Activité : '+date(v.date)+' (utilisateurs arrondis)');else details.push('Activité non disponible');
+ if(t?.date)details.push('Testeurs actifs : '+date(t.date));
  $('googlePeriod').textContent=details.join(' · ');
  $('googleUpdated').textContent='Google Play · consulté le '+localTime(d.generatedAt);
  $('googleBuilds').replaceChildren();
