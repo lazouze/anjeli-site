@@ -12,26 +12,67 @@ async function req(path,body,token,method='POST'){
  let obj=null;try{obj=await r.json()}catch{}
  if(!r.ok){const e=new Error('Connexion impossible');e.status=r.status;throw e;}return obj;
 }
-const SESSION_KEY='anjeli-pilotage-tab-refresh-v1';
-let refreshToken=null,rememberSession=false;
-function forgetSession(){refreshToken=null;try{sessionStorage.removeItem(SESSION_KEY)}catch{}}
-function saveSession(token){refreshToken=token;try{if(rememberSession)sessionStorage.setItem(SESSION_KEY,token);else sessionStorage.removeItem(SESSION_KEY)}catch{}}
-async function sessionRequest(action,body={},token){
- if(action==='logout'){try{if(token)await req('/auth/v1/logout?scope=local',{},token);}finally{forgetSession()}return {}}
- const login=action==='login';
- if(login){forgetSession();rememberSession=body.remember===true;}
- else if(!refreshToken){try{refreshToken=sessionStorage.getItem(SESSION_KEY);rememberSession=!!refreshToken}catch{}}
- if(!login&&!refreshToken){const e=new Error('Session absente');e.status=401;throw e}
- let s;
- try{s=await req('/auth/v1/token?grant_type='+(login?'password':'refresh_token'),login?{email:body.email,password:body.password}:{refresh_token:refreshToken});}
- catch(e){if([400,401,403].includes(e.status))forgetSession();throw e}
- if(!s?.access_token||!s?.refresh_token)throw new Error('Session invalide');
- saveSession(s.refresh_token);
- try{
-  const dashboard=await req('/rest/v1/rpc/anjeli_owner_dashboard_v1',{},s.access_token);
-  return {access_token:s.access_token,expires_at:s.expires_at||Math.floor(Date.now()/1000)+(s.expires_in||3600),dashboard};
- }catch(e){if([400,401,403].includes(e.status)){try{await req('/auth/v1/logout?scope=local',{},s.access_token)}catch{}forgetSession();e.status=403}throw e}
+// Persist only the rotating Supabase refresh token, never the password or dashboard data.
+const SESSION_KEY='anjeli-pilotage-tab-refresh-v1',PERSIST_KEY='anjeli-pilotage-device-v2';
+const DEVICE_TTL=30*24*60*60*1000;
+let refreshToken=null,deviceId=null,deviceExpires=0,rememberSession=false;
+function readDevice(){
+ try{const r=JSON.parse(localStorage.getItem(PERSIST_KEY)||'null');
+  if(r&&typeof r.token==='string'&&typeof r.id==='string'&&Number.isFinite(r.expires)&&r.expires>Date.now())return r;
+  if(r)localStorage.removeItem(PERSIST_KEY);
+ }catch{}return null;
 }
+function clearTab(){try{sessionStorage.removeItem(SESSION_KEY)}catch{}}
+function forgetSession(){
+ if(deviceId){try{const r=JSON.parse(localStorage.getItem(PERSIST_KEY)||'null');if(r?.id===deviceId)localStorage.removeItem(PERSIST_KEY)}catch{}}
+ refreshToken=null;deviceId=null;deviceExpires=0;rememberSession=false;clearTab();
+}
+function saveSession(token){
+ refreshToken=token;
+ if(rememberSession&&deviceId&&deviceExpires>Date.now()){
+  try{localStorage.setItem(PERSIST_KEY,JSON.stringify({id:deviceId,expires:deviceExpires,token}));clearTab();return}catch{}
+  rememberSession=false;deviceId=null;deviceExpires=0;
+ }
+ try{sessionStorage.setItem(SESSION_KEY,token)}catch{}
+}
+function authError(message,status){const e=new Error(message);e.status=status;return e;}
+function withAuthLock(fn){return navigator.locks?.request?navigator.locks.request('anjeli-pilotage-auth-device',fn):fn();}
+async function sessionRequest(action,body={},token){
+ return withAuthLock(async()=>{
+  if(action==='logout'){try{if(token)await req('/auth/v1/logout?scope=local',{},token);}finally{forgetSession()}return {}}
+  const login=action==='login';
+  if(login){forgetSession();}
+  else {
+   const saved=readDevice();
+   if(deviceId&&(!saved||saved.id!==deviceId))throw authError('Session expirée',401);
+   if(saved&&(!refreshToken||deviceId===saved.id)){deviceId=saved.id;deviceExpires=saved.expires;rememberSession=true;refreshToken=saved.token;}
+   if(!refreshToken){try{refreshToken=sessionStorage.getItem(SESSION_KEY)}catch{}}
+   if(!refreshToken)throw authError('Session absente',401);
+  }
+  let s;
+  try{s=await req('/auth/v1/token?grant_type='+(login?'password':'refresh_token'),login?{email:body.email,password:body.password}:{refresh_token:refreshToken});}
+  catch(e){if([400,401,403].includes(e.status))forgetSession();throw e}
+  if(!s?.access_token||!s?.refresh_token)throw new Error('Session invalide');
+  // A refresh rotates a previously authorized token. Preserve the replacement even on temporary RPC outages.
+  if(!login)saveSession(s.refresh_token);
+  try{
+   const dashboard=await req('/rest/v1/rpc/anjeli_owner_dashboard_v1',{},s.access_token);
+   if(login){
+    // Persist only after the server has confirmed the owner role.
+    rememberSession=body.remember===true;
+    if(rememberSession){deviceId=crypto.randomUUID();deviceExpires=Date.now()+DEVICE_TTL;}
+    else {try{localStorage.removeItem(PERSIST_KEY)}catch{}}
+    saveSession(s.refresh_token);
+   }
+   return {access_token:s.access_token,expires_at:s.expires_at||Math.floor(Date.now()/1000)+(s.expires_in||3600),dashboard};
+  }catch(e){if([400,401,403].includes(e.status)||login){try{await req('/auth/v1/logout?scope=local',{},s.access_token)}catch{}forgetSession();if([400,401,403].includes(e.status))e.status=403}throw e}
+ });
+}
+// An explicit sign-out or a different login in another tab also locks this tab.
+window.addEventListener('storage',e=>{
+ if(e.key!==PERSIST_KEY||!session||!deviceId)return;
+ const r=readDevice();if(!r||r.id!==deviceId)showLogin('Session fermée dans un autre onglet.');
+});
 function applySession(s){
  session={access_token:s.access_token,expires_at:s.expires_at};render(s.dashboard);
  $('login').hidden=true;$('dashboard').hidden=false;$('logout').hidden=false;document.body.classList.remove('locked');
@@ -67,7 +108,7 @@ $('loginForm').addEventListener('submit',async e=>{
  finally{button.disabled=false;}
 });
 async function refresh(){
- if(!session||busy)return;busy=true;const e=epoch;$('refresh').disabled=true;$('logout').disabled=true;
+ if(!session||busy)return;if(deviceId&&(!readDevice()||deviceExpires<=Date.now())){try{await sessionRequest('logout',{},session.access_token)}catch{}showLogin('Session expirée. Connecte-toi de nouveau.');return;}busy=true;const e=epoch;$('refresh').disabled=true;$('logout').disabled=true;
  try{
   let d;if(session.expires_at*1000<Date.now()+30000){const s=await sessionRequest('refresh');if(e!==epoch)return;applySession(s);return;}
   try{d=await load(session)}catch(err){if(err.status!==401)throw err;const s=await sessionRequest('refresh');if(e===epoch)applySession(s);return;}
