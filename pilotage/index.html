@@ -5,7 +5,7 @@
 <section id="login" class="login panel">
 <div class="login-mark"><img src="pilotage-512.png" alt="Anjeli Pilotage"></div>
 <h1>Ton tableau de bord.</h1><p>Les chiffres clés d’Anjeli, en toute confidentialité.</p>
-<form id="loginForm" autocomplete="on"><label for="email">Adresse e-mail Anjeli</label><input id="email" type="email" name="username" autocomplete="username" required placeholder="nom@exemple.fr"><label for="password">Mot de passe</label><input id="password" type="password" name="password" autocomplete="current-password" required placeholder="••••••••••"><label class="remember"><input id="remember" type="checkbox" checked> Rester connecté dans cet onglet</label><button class="primary" id="signIn" type="submit">Accéder au pilotage</button></form>
+<form id="loginForm" method="post" action="./" autocomplete="on"><label for="email">Adresse e-mail Anjeli</label><input id="email" type="email" name="username" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" enterkeyhint="next" required placeholder="nom@exemple.fr"><label for="password">Mot de passe</label><input id="password" type="password" name="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" enterkeyhint="go" required placeholder="••••••••••"><label class="remember"><input id="remember" type="checkbox" checked> Rester connecté 30 jours sur cet appareil</label><button class="primary" id="signIn" type="submit">Accéder au pilotage</button></form>
 <p id="loginError" class="error" role="alert" hidden></p>
 </section>
 <section id="dashboard" hidden>
@@ -37,4 +37,4 @@
 
 
 </section><footer>🇫🇷 Anjeli · Né en Ardèche</footer>
-</main><script type="module" src="app.js?v=essentiel-20261231b"></script></body></html>
+</main><script type="module" src="app.js?v=connexion-20261231"></script></body></html>
