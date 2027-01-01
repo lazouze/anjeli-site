@@ -1,0 +1,11 @@
+{
+  "packageName": "fr.anjeli.app.preview",
+  "version": "1.1",
+  "versionName": "1.1-preview",
+  "build": 59,
+  "signerSha256": "a2bf73cea02f0b5e9ab7e7c88ab8ed8ba4f8aea2c99f8e8eba763947af5cdf35",
+  "apkSha256": "10bcaaf443593ca5368ae1e0b9d57a076d9d16415cd6aca95defc73cbb9bdfb8",
+  "updateEligible": false,
+  "channel": "direct-apk",
+  "sizeBytes": 58137076
+}
