@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {platformFields,validPlatformMetrics,renderPlatforms} from '../pilotage/platform-metrics.js';
+const d={ios_active_30d:2,android_active_30d:2,both_active_30d:1,unique_active_30d:3,ios_first_open:0,android_first_open:0,android_download_clicks:0};
+const nodes=Object.fromEntries(platformFields.map(k=>[k,{}]));const html=readFileSync('pilotage/index.html','utf8');
+for(const k of platformFields)assert.equal(html.split('id="'+k+'"').length,2);
+assert(validPlatformMetrics(d));assert(!validPlatformMetrics({...d,unique_active_30d:4}));
+assert(!validPlatformMetrics({...d,android_active_30d:null}));
+assert(renderPlatforms(d,k=>nodes[k],String)); assert.equal(nodes.unique_active_30d.textContent,'3');
+assert(!renderPlatforms(null,k=>nodes[k],String)); assert.equal(nodes.android_active_30d.textContent,'—');
+let handler,redirects=0,requests=0;
+const button={href:'https://example.test/apk',addEventListener:(name,fn)=>{handler=fn},setAttribute(){}};
+globalThis.document={getElementById:id=>id==='download'?button:{}};
+globalThis.window={location:{assign:url=>{assert.equal(url,button.href);redirects++}}};
+globalThis.fetch=async (url,opts)=>{requests++;const body=JSON.parse(opts.body);assert.equal(body.p_kind,'download_click');assert.equal(body.p_platform,'android');throw Error('offline')};
+await import('../android-download.js');
+const event={preventDefault(){}};
+await handler(event);await handler(event);assert.equal(requests,1);assert.equal(redirects,1);
+console.log('PASS: valid counters, cross-platform dedup, unavailable state, duplicate click, offline redirect');
+

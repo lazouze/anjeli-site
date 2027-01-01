@@ -1,9 +1,11 @@
 import {API,KEY} from './config.js';
+import {platformFields,renderPlatforms} from './platform-metrics.js?v=20270101';
 const $=id=>document.getElementById(id);
 const fmt=new Intl.NumberFormat('fr-FR');
 const date=v=>new Date(v.length===10?v+'T12:00:00':v).toLocaleDateString('fr-FR',{timeZone:'Europe/Paris'});
 const localTime=v=>new Date(v).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
 const toNum=v=>Number.isFinite(Number(v))?Number(v):0;
+let platformData=null,platformSeq=0;
 let session=null,data=null,days=30,filter='all',busy=false,epoch=0;
 function error(el,msg){el.hidden=!msg;el.textContent=msg||'';}
 async function req(path,body,token,method='POST'){
@@ -76,10 +78,25 @@ window.addEventListener('storage',e=>{
 function applySession(s){
  session={access_token:s.access_token,expires_at:s.expires_at};render(s.dashboard);
  $('login').hidden=true;$('dashboard').hidden=false;$('logout').hidden=false;document.body.classList.remove('locked');
- $('password').value='';void loadApple(session,epoch);void loadGoogle(session,epoch);if(activeTab==='users')void loadUsers();
+ $('password').value='';void loadApple(session,epoch);void loadGoogle(session,epoch);void loadPlatforms(session,epoch);if(activeTab==='users')void loadUsers();
 }
 async function load(s){return req('/rest/v1/rpc/anjeli_owner_dashboard_v1',{},s.access_token);}
-function showLogin(msg=''){forgetSession();resetUsers();activateTab('overview',false);document.body.classList.add('locked');epoch++;resetApple();resetGoogle();session=null;data=null;busy=false;$('dashboard').hidden=true;$('logout').hidden=true;$('login').hidden=false;$('password').value='';error($('loginError'),msg);$('messages').replaceChildren();$('chart').replaceChildren();$('kinds').replaceChildren();for(const id of ['accounts','new_30d','active_30d','feedback_count','confirmed','garages','vehicles','documents','entries','files','bytes','obd_users','obd_votes','periodReg','periodFeedback','periodObd','firstDay','lastDay'])$(id).textContent='—';$('updated').textContent='Connexion aux données…';}
+function showLogin(msg=''){forgetSession();resetUsers();activateTab('overview',false);document.body.classList.add('locked');epoch++;resetApple();resetGoogle();resetPlatforms();session=null;data=null;busy=false;$('dashboard').hidden=true;$('logout').hidden=true;$('login').hidden=false;$('password').value='';error($('loginError'),msg);$('messages').replaceChildren();$('chart').replaceChildren();$('kinds').replaceChildren();for(const id of ['accounts','new_30d','active_30d','feedback_count','confirmed','garages','vehicles','documents','entries','files','bytes','obd_users','obd_votes','periodReg','periodFeedback','periodObd','firstDay','lastDay'])$(id).textContent='—';$('updated').textContent='Connexion aux données…';}
+function resetPlatforms(){
+ platformData=null;platformSeq++;renderPlatforms(null,$,n=>fmt.format(n));$('platformStatus').textContent='Connexion…';
+}
+async function loadPlatforms(s,e){
+ const seq=++platformSeq;
+ try{
+  const d=await req('/rest/v1/rpc/anjeli_owner_platforms_v1',{},s.access_token);
+  if(e!==epoch||seq!==platformSeq||!session)return;
+  if(!renderPlatforms(d,$,n=>fmt.format(n)))throw new Error('Données invalides');
+  platformData=d;$('platformStatus').textContent='Supabase · actualisé';
+ }catch(err){
+  if(e!==epoch||seq!==platformSeq||!session)return;
+  platformData=null;renderPlatforms(null,$,n=>fmt.format(n));$('platformStatus').textContent='Données indisponibles';
+ }
+}
 function size(b){b=toNum(b);return b>=1e9?fmt.format(Math.round(b/1e7)/100)+' Go':fmt.format(Math.round(b/1e4)/100)+' Mo'}
 function elem(tag,cls,txt){let e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;}
 function render(d){
@@ -112,7 +129,7 @@ async function refresh(){
  try{
   let d;if(session.expires_at*1000<Date.now()+30000){const s=await sessionRequest('refresh');if(e!==epoch)return;applySession(s);return;}
   try{d=await load(session)}catch(err){if(err.status!==401)throw err;const s=await sessionRequest('refresh');if(e===epoch)applySession(s);return;}
-  if(e!==epoch)return;render(d);void loadApple(session,e);void loadGoogle(session,e);if(activeTab==='users')void loadUsers();
+  if(e!==epoch)return;render(d);void loadApple(session,e);void loadGoogle(session,e);void loadPlatforms(session,e);if(activeTab==='users')void loadUsers();
  }catch(err){if(e!==epoch)return;if([400,401,403].includes(err.status))showLogin('Session expirée. Connecte-toi de nouveau.');else error($('dashError'),'Actualisation impossible. Les chiffres précédents peuvent être périmés.');}
  finally{if(e===epoch)busy=false;$('refresh').disabled=false;$('logout').disabled=false;}
 }
@@ -123,7 +140,7 @@ $('logout').addEventListener('click',async()=>{
 $('refresh').addEventListener('click',()=>{googleLastTry=0;void refresh();});setInterval(()=>{if(!document.hidden)refresh()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
 document.querySelectorAll('[data-days]').forEach(b=>b.addEventListener('click',()=>{days=Number(b.dataset.days);document.querySelectorAll('[data-days]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));renderChart();}));
 document.querySelectorAll('[data-filter]').forEach(b=>b.addEventListener('click',()=>{filter=b.dataset.filter;document.querySelectorAll('[data-filter]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));renderMessages();}));
-$('export').addEventListener('click',()=>{if(!data)return;const columns=['accounts','confirmed','new_30d','active_30d','garages','vehicles','entries','documents','files','bytes','obd_votes','obd_users','feedback_count'];const csv='\ufeffIndicateur;Valeur\n'+columns.map(k=>k+';'+toNum(data[k])).join('\n')+'\nActualisé;'+localTime(data.generated_at);const link=elem('a');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));link.href=url;link.download='anjeli-pilotage-'+data.generated_at.slice(0,10)+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),2000)});
+$('export').addEventListener('click',()=>{if(!data)return;const columns=['accounts','confirmed','new_30d','active_30d','garages','vehicles','entries','documents','files','bytes','obd_votes','obd_users','feedback_count'];const csv='\ufeffIndicateur;Valeur\n'+columns.map(k=>k+';'+toNum(data[k])).concat(platformData?platformFields.map(k=>k+';'+platformData[k]):[]).join('\n')+'\nActualisé;'+localTime(data.generated_at);const link=elem('a');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));link.href=url;link.download='anjeli-pilotage-'+data.generated_at.slice(0,10)+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),2000)});
 
 const appleIds=['appleBuild','appleInstalls','appleSessions','appleTesters','appleCrashes','appleFeedback'];
 function resetApple(){for(const id of appleIds)$(id).textContent='—';$('appleStatus').textContent='Connexion…';$('applePeriod').textContent='Les chiffres sont fournis par Apple.';$('appleUpdated').textContent='';$('appleBuilds').replaceChildren();}
