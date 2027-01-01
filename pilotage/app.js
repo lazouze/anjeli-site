@@ -1,10 +1,12 @@
 import {API,KEY} from './config.js';
-import {platformFields,renderPlatforms} from './platform-metrics.js?v=20270101';
+import {platformFields,renderPlatforms,metricText} from './platform-metrics.js?v=20270101b';
+import {APK_RELEASE} from '../apk-release.js?v=20270101b';
 const $=id=>document.getElementById(id);
 const fmt=new Intl.NumberFormat('fr-FR');
 const date=v=>new Date(v.length===10?v+'T12:00:00':v).toLocaleDateString('fr-FR',{timeZone:'Europe/Paris'});
 const localTime=v=>new Date(v).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
-const toNum=v=>Number.isFinite(Number(v))?Number(v):0;
+const toNum=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:0;
+const displayCount=v=>metricText(v,n=>fmt.format(n));
 let platformData=null,platformSeq=0;
 let session=null,data=null,days=30,filter='all',busy=false,epoch=0;
 function error(el,msg){el.hidden=!msg;el.textContent=msg||'';}
@@ -88,7 +90,7 @@ function resetPlatforms(){
 async function loadPlatforms(s,e){
  const seq=++platformSeq;
  try{
-  const d=await req('/rest/v1/rpc/anjeli_owner_platforms_v1',{},s.access_token);
+  const d=await req('/rest/v1/rpc/anjeli_owner_platforms_v2',{},s.access_token);
   if(e!==epoch||seq!==platformSeq||!session)return;
   if(!renderPlatforms(d,$,n=>fmt.format(n)))throw new Error('Données invalides');
   platformData=d;$('platformStatus').textContent='Supabase · actualisé';
@@ -97,21 +99,21 @@ async function loadPlatforms(s,e){
   platformData=null;renderPlatforms(null,$,n=>fmt.format(n));$('platformStatus').textContent='Données indisponibles';
  }
 }
-function size(b){b=toNum(b);return b>=1e9?fmt.format(Math.round(b/1e7)/100)+' Go':fmt.format(Math.round(b/1e4)/100)+' Mo'}
+function size(b){if(typeof b!=='number'||!Number.isFinite(b)||b<0)return '—';return b>=1e9?fmt.format(Math.round(b/1e7)/100)+' Go':fmt.format(Math.round(b/1e4)/100)+' Mo'}
 function elem(tag,cls,txt){let e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;}
 function render(d){
  if(!d||!Array.isArray(d.trend)||!Array.isArray(d.feedback))throw new Error('Réponse non valide');
- data=d;for(const id of ['accounts','new_30d','active_30d','feedback_count','garages','vehicles','documents','entries','files','obd_users','obd_votes'])$(id).textContent=fmt.format(toNum(d[id]));
- $('confirmed').textContent=fmt.format(toNum(d.confirmed))+' adresses confirmées';$('bytes').textContent=size(d.bytes);
+ data=d;for(const id of ['accounts','new_30d','active_30d','feedback_count','garages','vehicles','documents','entries','files','obd_users','obd_votes'])$(id).textContent=displayCount(d[id]);
+ $('confirmed').textContent=displayCount(d.confirmed)+' adresses confirmées';$('bytes').textContent=size(d.bytes);
  $('updated').textContent='Actualisé le '+localTime(d.generated_at);error($('dashError'),'');
  const labels={document:'Documents',intervention:'Interventions',reminder:'Échéances',trip:'Trajets',fuel:'Carburant',expense:'Dépenses'};
- $('kinds').replaceChildren();for(const k of d.entry_kinds||[]){const row=elem('div','break-row');row.append(elem('span','',labels[k.kind]||k.kind));const track=elem('div','track'),bar=elem('i');bar.style.width=Math.max(0,Math.min(100,toNum(k.count)/Math.max(1,toNum(d.entries))*100))+'%';track.append(bar);row.append(track,elem('strong','',fmt.format(toNum(k.count))));$('kinds').append(row);}
+ $('kinds').replaceChildren();for(const k of d.entry_kinds||[]){const row=elem('div','break-row');row.append(elem('span','',labels[k.kind]||k.kind));const track=elem('div','track'),bar=elem('i');bar.style.width=Math.max(0,Math.min(100,toNum(k.count)/Math.max(1,toNum(d.entries))*100))+'%';track.append(bar);row.append(track,elem('strong','',displayCount(k.count)));$('kinds').append(row);}
  renderChart();renderMessages();
 }
 function renderChart(){
  if(!data)return;const t=data.trend.slice(-days),max=Math.max(1,...t.map(x=>toNum(x.registrations)+toNum(x.feedback)+toNum(x.obd)));
- for(const [id,k] of [['periodReg','registrations'],['periodFeedback','feedback'],['periodObd','obd']])$(id).textContent=fmt.format(t.reduce((sum,x)=>sum+toNum(x[k]),0));
- $('chart').replaceChildren();for(const x of t){const button=elem('button','bar');button.type='button';const label=date(x.date)+' · '+toNum(x.registrations)+' inscription(s), '+toNum(x.feedback)+' retour(s), '+toNum(x.obd)+' vote(s) OBD';button.title=label;button.setAttribute('aria-label',label);button.addEventListener('click',()=>$('chartInfo').textContent=label);for(const [k,c] of [['registrations','aqua-dot'],['feedback','gold-dot'],['obd','purple-dot']]){const i=elem('i',c);i.style.height=100*toNum(x[k])/max+'%';button.append(i);}$('chart').append(button);}
+ for(const [id,k] of [['periodReg','registrations'],['periodFeedback','feedback'],['periodObd','obd']])$(id).textContent=t.length&&t.every(x=>typeof x[k]==='number'&&Number.isFinite(x[k]))?displayCount(t.reduce((sum,x)=>sum+x[k],0)):'—';
+ $('chart').replaceChildren();for(const x of t){const button=elem('button','bar');button.type='button';const label=date(x.date)+' · '+displayCount(x.registrations)+' inscription(s), '+displayCount(x.feedback)+' retour(s), '+displayCount(x.obd)+' vote(s) OBD';button.title=label;button.setAttribute('aria-label',label);button.addEventListener('click',()=>$('chartInfo').textContent=label);for(const [k,c] of [['registrations','aqua-dot'],['feedback','gold-dot'],['obd','purple-dot']]){const i=elem('i',c);i.style.height=100*toNum(x[k])/max+'%';button.append(i);}$('chart').append(button);}
  $('firstDay').textContent=t.length?date(t[0].date):'—';$('lastDay').textContent=t.length?date(t.at(-1).date):'—';$('chartInfo').textContent='Sélectionne un jour pour le détail.';
 }
 function renderMessages(){
@@ -140,20 +142,20 @@ $('logout').addEventListener('click',async()=>{
 $('refresh').addEventListener('click',()=>{googleLastTry=0;void refresh();});setInterval(()=>{if(!document.hidden)refresh()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
 document.querySelectorAll('[data-days]').forEach(b=>b.addEventListener('click',()=>{days=Number(b.dataset.days);document.querySelectorAll('[data-days]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));renderChart();}));
 document.querySelectorAll('[data-filter]').forEach(b=>b.addEventListener('click',()=>{filter=b.dataset.filter;document.querySelectorAll('[data-filter]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));renderMessages();}));
-$('export').addEventListener('click',()=>{if(!data)return;const columns=['accounts','confirmed','new_30d','active_30d','garages','vehicles','entries','documents','files','bytes','obd_votes','obd_users','feedback_count'];const csv='\ufeffIndicateur;Valeur\n'+columns.map(k=>k+';'+toNum(data[k])).concat(platformData?platformFields.map(k=>k+';'+platformData[k]):[]).join('\n')+'\nActualisé;'+localTime(data.generated_at);const link=elem('a');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));link.href=url;link.download='anjeli-pilotage-'+data.generated_at.slice(0,10)+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),2000)});
+$('export').addEventListener('click',()=>{if(!data)return;const columns=['accounts','confirmed','new_30d','active_30d','garages','vehicles','entries','documents','files','bytes','obd_votes','obd_users','feedback_count'];const csv='\ufeffIndicateur;Valeur\n'+columns.map(k=>k+';'+(typeof data[k]==='number'?data[k]:'')).concat(platformData?platformFields.map(k=>k+';'+(platformData[k]??'')):[]).join('\n')+'\nActualisé;'+localTime(data.generated_at);const link=elem('a');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));link.href=url;link.download='anjeli-pilotage-'+data.generated_at.slice(0,10)+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),2000)});
 
 const appleIds=['appleBuild','appleInstalls','appleSessions','appleTesters','appleCrashes','appleFeedback'];
 function resetApple(){for(const id of appleIds)$(id).textContent='—';$('appleStatus').textContent='Connexion…';$('applePeriod').textContent='Les chiffres sont fournis par Apple.';$('appleUpdated').textContent='';$('appleBuilds').replaceChildren();}
 let applePendingEpoch=null;
-const appleNumber=v=>typeof v==='number'?fmt.format(v):'—';
+const appleNumber=displayCount;
 function renderApple(d){
  if(!d||!Array.isArray(d.builds))throw new Error('Réponse Apple non valide');
  const b=d.builds[0],m=b?.metrics;
  $('appleBuild').textContent=b?[b.version,b.build].filter(Boolean).join(' · '):'—';
  for(const [id,k] of [['appleInstalls','installs'],['appleSessions','sessions'],['appleCrashes','crashes'],['appleFeedback','feedback']])$(id).textContent=appleNumber(m?.[k]);
  $('appleTesters').textContent=appleNumber(d.testers);
- $('appleStatus').textContent='Connecté';
- $('applePeriod').textContent=m?'Dernière build · du '+date(m.start)+' au '+date(m.end)+(d.testers===null?' · Testeurs non disponibles.':''):'Pas de métriques disponibles pour la dernière build. Les données absentes ne sont pas comptées comme zéro.';
+ $('appleStatus').textContent=m&&[m.installs,m.sessions,m.crashes,m.feedback].every(v=>typeof v==='number')&&typeof d.testers==='number'?'Connecté':'Données partielles';
+ $('applePeriod').textContent=m?'Chiffres Apple déclarés pour la build '+b.build+' · du '+date(m.start)+' au '+date(m.end)+(d.testers===null?' · Testeurs non disponibles.':'')+(m.installs===0?' · 0 signalé par Apple ; ne prouve pas l’absence d’installation.':''):'Pas de métriques disponibles pour la dernière build. Les données absentes ne sont pas comptées comme zéro.';
  $('appleUpdated').textContent='Apple · actualisé le '+localTime(d.generatedAt);
  $('appleBuilds').replaceChildren();
  for(const x of d.builds){const row=elem('div','apple-build-row');const left=elem('div');left.append(elem('strong','',[x.version,'Build '+x.build].filter(Boolean).join(' · ')),elem('small','',x.uploaded?date(x.uploaded):'Date inconnue'));const right=elem('div','apple-build-detail');right.append(elem('strong','',x.metrics?appleNumber(x.metrics.installs)+' install.':'—'),elem('small','',x.metrics?appleNumber(x.metrics.sessions)+' sessions':x.expired?'Expirée':x.metricsStatus==='forbidden'?'Accès restreint':'Données non disponibles'));row.append(left,right);$('appleBuilds').append(row);}
@@ -166,9 +168,10 @@ async function loadApple(s,e){
   const d=await result.json();
   if(e!==epoch||!session)return;
   if(result.ok){renderApple(d);return;}
+  for(const id of appleIds)$(id).textContent='—';$('appleBuilds').replaceChildren();$('appleUpdated').textContent='';
   $('appleStatus').textContent=d.error==='apple_credentials_missing'?'Clé Apple à configurer':'Indisponible';
   $('applePeriod').textContent=d.error==='apple_credentials_missing'?'Le connecteur Supabase est installé. Il attend les identifiants API App Store Connect.':d.error==='administrator_required'?'Accès réservé à l’administrateur.':d.appleStatus===401||d.appleStatus===403?'Apple refuse la clé ou ses autorisations. Consulte App Store Connect.':'Impossible d’actualiser Apple. Les éventuels chiffres précédents peuvent être périmés.';
- }catch{if(e===epoch){$('appleStatus').textContent='Indisponible';$('applePeriod').textContent='Connexion temporairement indisponible. Réessaie avec Actualiser.';}}
+ }catch{if(e===epoch){for(const id of appleIds)$(id).textContent='—';$('appleBuilds').replaceChildren();$('appleUpdated').textContent='';$('appleStatus').textContent='Indisponible';$('applePeriod').textContent='Connexion temporairement indisponible. Réessaie avec Actualiser.';}}
  finally{if(applePendingEpoch===e)applePendingEpoch=null}
 }
 
@@ -183,7 +186,7 @@ function resetGoogle(){
 }
 function renderGoogle(d){
  if(!d||!Array.isArray(d.releases))throw new Error('Données Google non valides');
- $('googleStatus').textContent=d.partial?'Données partielles':'Connecté';
+ $('googleStatus').textContent=d.partial||!d.installs||!d.vitals?'Données partielles':'Connecté';
  const latest=d.releases[0],v=d.vitals,t=d.testerVitals,i=d.installs;
  $('googleBuild').textContent=latest?latest.build:'—';
  $('googleInstalls').textContent=appleNumber(i?.installs);
@@ -191,7 +194,7 @@ function renderGoogle(d){
  $('googleTesters').textContent=appleNumber(t?.active);
  $('googleCrash').textContent=typeof v?.crashRate==='number'?new Intl.NumberFormat('fr-FR',{style:'percent',maximumFractionDigits:2}).format(v.crashRate):'—';
  $('googleDate').textContent=v?.date?date(v.date):'—';
- let details=[];if(i?.date)details.push('Installations : '+date(i.date));else details.push(d.reportsConfigured?'Installations non disponibles':'Rapports d’installation à configurer');
+ let details=[];if(i?.date)details.push('Installations : '+date(i.date));else details.push(d.sources?.installs==='permission_denied'?'Rapport : accès refusé':d.reportsConfigured?'Rapport d’installations non disponible':'Rapport mensuel non configuré / pas encore disponible dans Play Console');
  if(v?.date)details.push('Activité : '+date(v.date)+' (utilisateurs arrondis)');else details.push('Activité non disponible');
  if(t?.date)details.push('Testeurs actifs : '+date(t.date));
  $('googlePeriod').textContent=details.join(' · ');
@@ -206,9 +209,10 @@ async function loadGoogle(s,e,force=false){
   const result=await fetch(API+'/functions/v1/pilotage-google',{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+s.access_token,'Content-Type':'application/json'},body:'{}',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(60000)});
   const d=await result.json();if(e!==epoch||!session)return;
   if(result.ok){renderGoogle(d);return;}
+  for(const id of googleIds)$(id).textContent='—';$('googleBuilds').replaceChildren();$('googleUpdated').textContent='';
   $('googleStatus').textContent=d.error==='google_credentials_missing'?'Clé Google à configurer':'Indisponible';
   $('googlePeriod').textContent=d.error==='google_credentials_missing'?'Connecteur sécurisé déployé. En attente du compte de service Google Play en lecture seule.':d.error==='administrator_required'?'Accès réservé à l’administrateur.':d.googleStatus===401||d.googleStatus===403?'Google refuse la clé ou ses autorisations.':'Impossible d’actualiser Google Play. Les chiffres précédents peuvent être périmés.';
- }catch{if(e===epoch){$('googleStatus').textContent='Indisponible';$('googlePeriod').textContent='Connexion temporairement indisponible. Réessaie avec Actualiser.';}}
+ }catch{if(e===epoch){for(const id of googleIds)$(id).textContent='—';$('googleBuilds').replaceChildren();$('googleUpdated').textContent='';$('googleStatus').textContent='Indisponible';$('googlePeriod').textContent='Connexion temporairement indisponible. Réessaie avec Actualiser.';}}
  finally{if(googlePendingEpoch===e)googlePendingEpoch=null;}
 }
 
@@ -228,8 +232,8 @@ function activateTab(tab,fetchUsers=true){
  if(tab==='users'&&fetchUsers&&session)void loadUsers();
 }
 function renderUsers(result){
- if(!result||!Array.isArray(result.users)||!Number.isFinite(Number(result.total)))throw new Error('Données indisponibles');
- const total=toNum(result.total),pages=Math.max(1,Math.ceil(total/25));
+ if(!result||!Array.isArray(result.users)||!Number.isSafeInteger(result.total)||result.total<0)throw new Error('Données indisponibles');
+ const total=result.total,pages=Math.max(1,Math.ceil(total/25));
  if(userPage>=pages){userPage=pages-1;void loadUsers();return;}
  $('userCount').textContent=fmt.format(total)+' compte'+(total===1?'':'s');$('usersPage').textContent=(userPage+1)+' / '+pages;
  $('usersPrev').disabled=userPage===0;$('usersNext').disabled=userPage+1>=pages;
@@ -246,7 +250,7 @@ function renderUsers(result){
   card.append(info);
   const stats=elem('div','user-statline');
   for(const [cls,n,label] of [['vehicles',u.vehicles,'véhicule'],['documents',u.documents,'document']]){
-   const x=elem('span','user-chip '+cls,fmt.format(toNum(n))+' '+label+(toNum(n)===1?'':'s'));stats.append(x);
+   const x=elem('span','user-chip '+cls,displayCount(n)+' '+label+(n===1?'':'s'));stats.append(x);
   }
   if(u.obd)stats.append(elem('span','user-chip obd-chip','Intéressé OBD'));
   card.append(stats);$('usersList').append(card);
@@ -271,4 +275,5 @@ $('userSearch').addEventListener('input',()=>{clearTimeout(userTimer);userSeq++;
 $('userStatus').addEventListener('change',()=>{clearTimeout(userTimer);userPage=0;void loadUsers()});
 $('usersPrev').addEventListener('click',()=>{if(userPage>0){userPage--;void loadUsers()}});
 $('usersNext').addEventListener('click',()=>{userPage++;void loadUsers()});
+$('apkBuild').textContent=APK_RELEASE.build?String(APK_RELEASE.build):'—';
 void restoreSession();

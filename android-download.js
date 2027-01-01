@@ -1,5 +1,9 @@
 import {API,KEY} from './pilotage/config.js';
+import {APK_RELEASE} from './apk-release.js?v=20270101b';
 const button=document.getElementById('download'),status=document.getElementById('downloadStatus');
+const version=document.getElementById('apkVersion');
+if(version)version.textContent='Version '+APK_RELEASE.version+' · Build '+APK_RELEASE.build+' · APK bêta ('+APK_RELEASE.size+').';
+button.href=APK_RELEASE.url;
 let busy=false;
 button.addEventListener('click',async e=>{
  if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
