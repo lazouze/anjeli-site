@@ -1,5 +1,5 @@
 import {API,KEY} from './pilotage/config.js';
-import {APK_RELEASE} from './apk-release.js?v=20270101d';
+import {APK_RELEASE} from './apk-release.js?v=20270102c';
 const button=document.getElementById('download'),status=document.getElementById('downloadStatus');
 const version=document.getElementById('apkVersion');
 if(version)version.textContent='Version '+APK_RELEASE.version+' · Build '+APK_RELEASE.build+' · APK bêta ('+APK_RELEASE.size+').';
