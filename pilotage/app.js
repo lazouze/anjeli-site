@@ -1,6 +1,6 @@
 import {API,KEY} from './config.js';
-import {platformFields,renderPlatforms,metricText} from './platform-metrics.js?v=20270101b';
-import {APK_RELEASE} from '../apk-release.js?v=20270101b';
+import {platformFields,renderPlatforms,metricText} from './platform-metrics.js?v=20270101d';
+import {APK_RELEASE} from '../apk-release.js?v=20270101d';
 const $=id=>document.getElementById(id);
 const fmt=new Intl.NumberFormat('fr-FR');
 const date=v=>new Date(v.length===10?v+'T12:00:00':v).toLocaleDateString('fr-FR',{timeZone:'Europe/Paris'});

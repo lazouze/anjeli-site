@@ -2,10 +2,13 @@
   "packageName": "fr.anjeli.app.preview",
   "version": "1.1",
   "versionName": "1.1-preview",
-  "build": 59,
-  "signerSha256": "a2bf73cea02f0b5e9ab7e7c88ab8ed8ba4f8aea2c99f8e8eba763947af5cdf35",
-  "apkSha256": "10bcaaf443593ca5368ae1e0b9d57a076d9d16415cd6aca95defc73cbb9bdfb8",
-  "updateEligible": false,
+  "build": 68,
+  "signerSha256": "850713c2c128e4eff86c34b16766076efb318e5a154188ce3fbcaf3ebbb69663",
+  "apkSha256": "1d00b99580fb6949e38e91e32dc9317dca1e869802722596c3e92181e29d8cd9",
+  "updateEligible": true,
+  "requiresReinstallFrom": 59,
+  "permanentSigning": true,
   "channel": "direct-apk",
-  "sizeBytes": 58137076
+  "sizeBytes": 58481384,
+  "downloadUrl": "https://drive.google.com/file/d/18-vfPv4Hch9UGi37bIzYlg7VkR0aW35v/view?usp=drivesdk"
 }
